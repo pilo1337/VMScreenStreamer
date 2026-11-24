@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+      <Version>1.0.1</Version>
+  <Product>VM Screen Streamer</Product>
+  <Description>Streamt den Desktop (Bild und Ton) per RTSP/H.264.</Description>
+  <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>VM-Screen-Streamer</AssemblyName>
+    <RootNamespace>VmScreenStreamer</RootNamespace>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+    <SelfContained>true</SelfContained>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Bundle: "dotnet publish -c Release -o publish" erzeugt eine einzelne exe. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageReference Include="FFmpeg.AutoGen" Version="8.1.0" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+    <ItemGroup>
+  <EmbeddedResource Include="Resources\app.ico" />
+</ItemGroup>
+  <!--
+    FFmpeg-DLLs in die exe einbetten: Die Shared-Build-DLLs in den Ordner "ffmpeg" neben diese .csproj legen.
+    Nicht benötigte Bibliotheken (avformat, avfilter, avdevice, postproc) werden weggelassen.
+    Ohne den Ordner wird nichts eingebettet; FfmpegRuntime sucht dann extern (siehe dort).
+  -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\ffmpeg')">
+    <EmbeddedResource Include="ffmpeg\*.dll"
+                      Exclude="ffmpeg\avformat-*.dll;ffmpeg\avfilter-*.dll;ffmpeg\avdevice-*.dll;ffmpeg\postproc-*.dll"
+                      LogicalName="ffmpeg/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
