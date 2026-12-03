@@ -23,6 +23,9 @@ public sealed class RtspServer : IRtspServer
     /// <summary>null = kein Passwortschutz.</summary>
     internal RtspAuthenticator? Authenticator { get; }
 
+    /// <summary>Höchstrate (Bytes/s) für große UDP-Bilder; 0 = kein Pacing.</summary>
+    internal int UdpPacingBytesPerSecond => _settings.UdpPacingMbit > 0 ? _settings.UdpPacingMbit * 125_000 : 0;
+
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;

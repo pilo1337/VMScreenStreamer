@@ -263,7 +263,7 @@ internal sealed class RtspConnection : IDisposable
                 return;
             }
 
-            session = new RtspSession(track, this, address, clientPort, clientRtcpPort);
+            session = new RtspSession(track, this, address, clientPort, clientRtcpPort, _server.UdpPacingBytesPerSecond);
             transport = $"RTP/AVP;unicast;client_port={clientPort}-{clientRtcpPort};" +
                         $"server_port={session.ServerRtpPort}-{session.ServerRtcpPort};ssrc={session.Ssrc:X8}";
         }

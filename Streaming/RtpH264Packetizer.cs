@@ -52,7 +52,9 @@ internal static class AnnexB
 internal sealed class RtpH264Packetizer : IRtpPacketizer
 {
     public const int PayloadType = 96;
-    private const int MaxPayload = 1400;
+    // 1200 statt 1400 Byte: Auch über VPN, Tunnel oder PPPoE (MTU unter 1500) entsteht so keine IP-Fragmentierung.
+    // Ein verlorenes Fragment würde sonst das ganze Paket und damit ein Stück des Bildes kosten.
+    private const int MaxPayload = 1200;
     private const int Payload = RtpHeader.Offset + RtpHeader.Size; // Beginn der RTP-Nutzdaten im Puffer
 
     private ushort _sequence = (ushort)Random.Shared.Next(0, ushort.MaxValue);

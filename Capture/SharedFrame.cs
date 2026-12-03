@@ -18,8 +18,11 @@ namespace VmScreenStreamer.Capture;
 /// </summary>
 public sealed class SharedFrame
 {
-    private static readonly ConcurrentBag<byte[]> Pool = new();
-    private const int MaxPooledBuffers = 16;
+    // Ein Pool je Puffergröße: Bei mehreren Bildschirmen (oder Bildausschnitten) unterschiedlicher Größe
+    // würden sich sonst die Aufnahmen gegenseitig die Puffer wegnehmen und verwerfen.
+    private static readonly ConcurrentDictionary<int, ConcurrentBag<byte[]>> Pools = new();
+    private const int MaxPooledBuffersPerSize = 8;
+    private const int MaxPoolSizes = 8;
 
     private int _refCount = 1; // Referenz des Erzeugers
 
@@ -52,15 +55,8 @@ public sealed class SharedFrame
         var size = width * height * 4;
         byte[]? buffer = null;
 
-        while (Pool.TryTake(out var candidate))
-        {
-            if (candidate.Length == size)
-            {
-                buffer = candidate;
-                break;
-            }
-            // Puffer anderer Größe (z. B. nach Monitorwechsel) verwerfen.
-        }
+        if (Pools.TryGetValue(size, out var bag))
+            bag.TryTake(out buffer);
 
         Buffer = buffer ?? GC.AllocateUninitializedArray<byte>(size, pinned: true);
         Pointer = Marshal.UnsafeAddrOfPinnedArrayElement(Buffer, 0);
@@ -118,7 +114,24 @@ public sealed class SharedFrame
 
     public void Release()
     {
-        if (Interlocked.Decrement(ref _refCount) == 0 && Pool.Count < MaxPooledBuffers)
-            Pool.Add(Buffer);
+        if (Interlocked.Decrement(ref _refCount) != 0)
+            return;
+
+        var size = Buffer.Length;
+
+        // Viele verschiedene Größen (z. B. mehrfach neu gewählter Bildausschnitt): alte Pools verwerfen.
+        if (Pools.Count > MaxPoolSizes)
+        {
+            foreach (var key in Pools.Keys)
+            {
+                if (key != size)
+                    Pools.TryRemove(key, out _);
+            }
+        }
+
+        var pool = Pools.GetOrAdd(size, _ => new ConcurrentBag<byte[]>());
+
+        if (pool.Count < MaxPooledBuffersPerSize)
+            pool.Add(Buffer);
     }
 }

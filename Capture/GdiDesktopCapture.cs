@@ -70,6 +70,9 @@ public sealed class GdiDesktopCapture : IDisposable
     /// <summary>"Gdi" (Standard) oder "Dxgi" (Desktop Duplication; fällt bei Problemen automatisch auf GDI zurück).</summary>
     public string CaptureMethod { get; set; } = "Gdi";
 
+    /// <summary>Bezeichnung der Quelle für das Log (bei mehreren gleichzeitigen Aufnahmen).</summary>
+    public string Label { get; set; } = "";
+
     /// <summary>
     /// Wird für jedes aufgenommene Bild im Capture-Thread ausgelöst. Der Handler darf das Bild
     /// nur über AddRef/Release über den Aufruf hinaus behalten und muss schnell zurückkehren.
@@ -428,7 +431,7 @@ public sealed class GdiDesktopCapture : IDisposable
                 {
                     var seconds = (now - statsStart) / (double)frequency;
 
-                    Log.Debug($"Capture ({(_dxgi != null ? "DXGI" : "GDI")}): {statFrames / seconds:F1} fps, Aufnahme {statGrabTicks / ticksPerMs / statFrames:F1} ms, " +
+                    Log.Debug($"Capture{(Label.Length > 0 ? " [" + Label + "]" : "")} ({(_dxgi != null ? "DXGI" : "GDI")}): {statFrames / seconds:F1} fps, Aufnahme {statGrabTicks / ticksPerMs / statFrames:F1} ms, " +
                              $"Vergleich {statCompareTicks / ticksPerMs / statFrames:F1} ms, " +
                              $"unverändert {100.0 * statUnchanged / statFrames:F0} %, im Ruhemodus {100.0 * statIdle / statFrames:F0} %");
 

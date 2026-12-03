@@ -18,6 +18,10 @@ internal sealed class RtspSession : IDisposable
 {
     private const int RtcpIntervalMs = 1000;
 
+    // Pacing: Die ersten Pakete eines Bildes gehen sofort raus, der Rest wird mit höchstens dieser Rate verteilt.
+    private const int BurstPackets = 8;
+    private const int MinPacingBytesPerSecond = 8 * 125_000; // nie langsamer als 8 Mbit/s
+
     private readonly MediaTrack _track;
     private readonly RtspConnection _connection;
 
@@ -44,6 +48,12 @@ internal sealed class RtspSession : IDisposable
 
     private Task? _sender;
     private Task? _rtcp;
+    private Task? _rtcpReceive;
+    private readonly int _pacingBytesPerSecond;
+
+    // Auswertung der Empfangsberichte (Receiver Reports) des Clients
+    private int _lastCumulativeLost = -1;
+    private long _lastLossWarningTicks;
     private volatile bool _playing;
     private volatile bool _waitForKeyFrame;
     private bool _disposed;
@@ -76,7 +86,8 @@ internal sealed class RtspSession : IDisposable
         RtspConnection connection,
         IPAddress clientAddress,
         int clientRtpPort,
-        int clientRtcpPort)
+        int clientRtcpPort,
+        int pacingBytesPerSecond = 0)
     {
         _track = track;
         _packetizer = track.CreatePacketizer();
@@ -84,9 +95,39 @@ internal sealed class RtspSession : IDisposable
         _connection = connection;
         _interleaved = false;
 
-        (_udp, _rtcpUdp) = BindPortPair();
+        var (rtp, rtcp) = BindPortPair();
+        _udp = rtp;
+        _rtcpUdp = rtcp;
+        ConfigureSocket(rtp);
+        ConfigureSocket(rtcp);
+
+        _pacingBytesPerSecond = pacingBytesPerSecond > 0
+            ? Math.Max(pacingBytesPerSecond, MinPacingBytesPerSecond)
+            : 0;
+
         _udpTarget = new IPEndPoint(clientAddress, clientRtpPort);
         _rtcpTarget = new IPEndPoint(clientAddress, clientRtcpPort);
+    }
+
+    private static void ConfigureSocket(UdpClient client)
+    {
+        try
+        {
+            // Größerer Sendepuffer: Keyframes bestehen aus vielen Paketen auf einmal.
+            client.Client.SendBufferSize = 1 << 20;
+        }
+        catch (SocketException)
+        {
+        }
+
+        try
+        {
+            // Windows meldet sonst nach einer ICMP-Antwort des Clients Fehler beim Empfangen (SIO_UDP_CONNRESET aus).
+            client.Client.IOControl(unchecked((int)0x9800000C), new byte[] { 0 }, null);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     /// <summary>RTP auf einem geraden Port, RTCP auf dem nächsten (so erwarten es die Clients).</summary>
@@ -120,6 +161,9 @@ internal sealed class RtspSession : IDisposable
         // Der erste Sender-Report geht sofort raus, noch vor dem ersten Datenpaket.
         _rtcp ??= Task.Run(RtcpLoopAsync);
         _sender ??= Task.Run(SendLoopAsync);
+
+        if (!_interleaved)
+            _rtcpReceive ??= Task.Run(RtcpReceiveLoopAsync);
 
         _track.AddSession(this);
         _track.RequestKeyFrame(); // nur Video: sofort einen IDR-Frame zum Einstieg
@@ -171,8 +215,28 @@ internal sealed class RtspSession : IDisposable
             {
                 var timestamp = unchecked(_timestampBase + (uint)unit.RtpTimestamp);
 
+                var packets = 0;
+                long bytes = 0;
+                var unitStart = Stopwatch.GetTimestamp();
+
                 foreach (var rtpLength in _packetizer.Packetize(unit, timestamp))
+                {
+                    // Große Bilder (Keyframes) nicht als Block, sondern über einige Millisekunden verteilt senden. Ein Block
+                    // aus über 100 Paketen überfährt sonst Switch-Puffer und Empfangspuffer der Player; die Folge sind
+                    // verlorene Pakete und damit Bildfehler bis zum nächsten Keyframe. Nur UDP (TCP regelt das selbst).
+                    if (_pacingBytesPerSecond > 0 && packets >= BurstPackets)
+                    {
+                        var due = unitStart + bytes * Stopwatch.Frequency / _pacingBytesPerSecond;
+
+                        while (Stopwatch.GetTimestamp() < due)
+                            Thread.SpinWait(20);
+                    }
+
                     await SendPacketAsync(rtpLength, token);
+
+                    packets++;
+                    bytes += rtpLength;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -239,6 +303,103 @@ internal sealed class RtspSession : IDisposable
         catch (Exception ex)
         {
             Log.Debug($"RTCP Track {TrackId} beendet: {ex.Message}");
+        }
+    }
+
+    /// <summary>Liest die RTCP-Berichte des Clients (UDP) und meldet Paketverluste im Log.</summary>
+    private async Task RtcpReceiveLoopAsync()
+    {
+        var token = _cts.Token;
+
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var result = await _rtcpUdp!.ReceiveAsync(token);
+                ProcessRtcp(result.Buffer);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            catch (SocketException)
+            {
+                try
+                {
+                    await Task.Delay(200, token); // keine Dauerschleife bei Socketfehlern
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"RTCP-Empfang Track {TrackId} beendet: {ex.Message}");
+                return;
+            }
+        }
+    }
+
+    private void ProcessRtcp(byte[] data)
+    {
+        var offset = 0;
+
+        while (offset + 8 <= data.Length)
+        {
+            var version = data[offset] >> 6;
+            var count = data[offset] & 0x1F;
+            var type = data[offset + 1];
+            var length = (BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset + 2)) + 1) * 4;
+
+            if (version != 2 || offset + length > data.Length)
+                return;
+
+            // Receiver Report (201) bzw. Sender Report (200) enthalten Empfangsblöcke zu jedem Sender.
+            if (type == 201 || type == 200)
+            {
+                var block = offset + (type == 200 ? 28 : 8);
+
+                for (var i = 0; i < count && block + 24 <= offset + length; i++, block += 24)
+                {
+                    if (BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(block)) != _packetizer.Ssrc)
+                        continue; // betrifft einen anderen Sender
+
+                    var cumulative = (data[block + 5] << 16) | (data[block + 6] << 8) | data[block + 7];
+
+                    if ((cumulative & 0x800000) != 0)
+                        cumulative |= unchecked((int)0xFF000000); // 24-Bit-Zahl mit Vorzeichen
+
+                    OnReportBlock(data[block + 4], cumulative, BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(block + 12)));
+                }
+            }
+
+            offset += length;
+        }
+    }
+
+    private void OnReportBlock(byte fractionLost, int cumulativeLost, uint jitter)
+    {
+        var percent = fractionLost * 100.0 / 256;
+
+        Log.Debug($"RTCP {_connection.RemoteName} Track {TrackId}: Verlust {percent:F1} %, insgesamt {cumulativeLost}, Jitter {jitter}");
+
+        var newlyLost = _lastCumulativeLost < 0 ? 0 : cumulativeLost - _lastCumulativeLost;
+        _lastCumulativeLost = cumulativeLost;
+
+        var now = Stopwatch.GetTimestamp();
+
+        if (newlyLost > 0 && now - _lastLossWarningTicks > 10 * Stopwatch.Frequency)
+        {
+            _lastLossWarningTicks = now;
+
+            Log.Warning($"RTSP {_connection.RemoteName}: {newlyLost} RTP-Pakete auf dem Weg zum Client verloren " +
+                        $"(Track {TrackId}, zuletzt {percent:F1} %). Das zeigt sich als Bildfehler bei diesem Betrachter – " +
+                        "Netzwerk/WLAN prüfen oder im Player TCP verwenden.");
         }
     }
 

@@ -63,7 +63,7 @@ public sealed class TrayApplicationContext : ApplicationContext
 
    _screenMenu = new ToolStripMenuItem("Bildschirm / Bereich");
    menu.Items.Add(_screenMenu);
-   _selectionMenu = new CaptureSelectionMenu(_settings, _capture, _screenMenu);
+   _selectionMenu = new CaptureSelectionMenu(_settings, _capture, _screenMenu, () => _pipeline.RefreshRoi());
    _selectionMenu.Apply();     // gespeicherte Auswahl (Bildschirm oder Bereich) anwenden
    _selectionMenu.Rebuild();
 

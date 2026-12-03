@@ -4,7 +4,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
-      <Version>1.0.1</Version>
+      <Version>1.1.0</Version>
   <Product>VM Screen Streamer</Product>
   <Description>Streamt den Desktop (Bild und Ton) per RTSP/H.264.</Description>
   <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>

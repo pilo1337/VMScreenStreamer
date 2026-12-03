@@ -55,6 +55,8 @@ public sealed class StreamerSettings
 
     public string CaptureMethod { get; set; } = "Gdi";
 
+    public int UdpPacingMbit { get; set; } = 50;
+
     // ------------------------------------------------------------------
     // Protokoll
     // ------------------------------------------------------------------
@@ -86,6 +88,8 @@ public sealed class StreamerSettings
     // ------------------------------------------------------------------
     // Streams
     // ------------------------------------------------------------------
+
+    public bool AutoStreams { get; set; } = true;
 
     public List<StreamProfile> Profiles { get; set; } =
     [
@@ -314,11 +318,20 @@ public sealed class StreamerSettings
                 nameof(WriteDebugFiles), WriteDebugFiles);
         }
 
-        Section("Streams (ein Eintrag = ein RTSP-Pfad mit eigenem Encoder)");
-        Add("Name: frei wählbar. Path: Teil der URL. Width/Height: größtmögliche Auflösung (Seitenverhältnis bleibt erhalten).\n" +
+        Section("Streams");
+        Add("true = Für jeden vorhandenen Bildschirm entsteht automatisch ein Stream (<Path des ersten Profils>1, <Path>2 … , mit dem Standard-Path\n" +
+            "also /desktop1, /desktop2 …; die Zahl ist die Windows-Nummer des Bildschirms, \\\\.\\DISPLAY2 = 2) und zusätzlich /roi für den\n" +
+            "gespeicherten Bildausschnitt (Tray: \"ROI-Bereich\"). Ist kein Ausschnitt gespeichert, zeigt /roi den ersten Bildschirm komplett.\n" +
+            "Alle Encoder-Einstellungen (Auflösung, Fps, Bitrate …) kommen vom ERSTEN Profil unten; weitere Profile werden dann ignoriert.\n" +
+            "false = Es gelten genau die Profile unten, jedes mit seiner Source.",
+            nameof(AutoStreams), AutoStreams);
+        Add("Profile (ein Eintrag = ein RTSP-Pfad mit eigenem Encoder; bei AutoStreams=true nur als Vorlage). Name: frei wählbar. Path: Teil der URL. Width/Height: größtmögliche Auflösung (Seitenverhältnis bleibt erhalten).\n" +
             "Fps: Bildrate. Bitrate: Videobitrate in bit/s. H264Profile: baseline, main oder high.\n" +
             "Preset: x264-Geschwindigkeit (ultrafast, superfast, veryfast, faster, fast, medium …) – schneller = weniger CPU, mehr Bitrate.\n" +
-            "KeyFrameIntervalSeconds: Abstand der Keyframes. Encoder: \"auto\" oder z. B. \"libx264\", \"h264_nvenc\".",
+            "KeyFrameIntervalSeconds: Abstand der Keyframes. Encoder: \"auto\" oder z. B. \"libx264\", \"h264_nvenc\".\n" +
+            "Source (nur bei AutoStreams=false): Was der Stream zeigt. \"selection\" (Standard) = die Auswahl aus dem Tray-Menü (Bildschirm oder Bereich),\n" +
+            "\"region\" = der gespeicherte Bildausschnitt, \"primary\" = Hauptbildschirm, \"DISPLAY2\" (oder nur \"2\") = ein bestimmter Bildschirm.\n" +
+            "Mehrere Streams mit gleicher Source teilen sich eine Aufnahme (Qualitätsstufen); jeder Pfad (Path) darf nur einmal vorkommen.",
             nameof(Profiles), new RawJson(BuildProfilesJson()));
 
         var text = new StringBuilder();
@@ -387,6 +400,11 @@ public sealed class StreamProfile
 {
     public string Name { get; set; } = "";
     public string Path { get; set; } = "";
+
+    // Bildquelle: "selection" (Auswahl aus dem Tray-Menü), "region" (gespeicherter Bildausschnitt),
+    // "primary" (Hauptbildschirm) oder ein Bildschirm: "DISPLAY2", "\\\\.\\DISPLAY2" oder nur "2".
+    public string Source { get; set; } = "selection";
+
     public int Width { get; set; }
     public int Height { get; set; }
     public int Fps { get; set; }

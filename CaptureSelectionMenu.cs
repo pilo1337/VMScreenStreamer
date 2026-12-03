@@ -15,18 +15,35 @@ internal sealed class CaptureSelectionMenu
     private readonly StreamerSettings _settings;
     private readonly GdiDesktopCapture _capture;
     private readonly ToolStripMenuItem _menu;
+    private readonly Action? _onChanged;
 
     private bool _selecting;
 
-    public CaptureSelectionMenu(StreamerSettings settings, GdiDesktopCapture capture, ToolStripMenuItem menu)
+    /// <param name="onChanged">Wird nach jeder Änderung der Auswahl aufgerufen (die Pipeline liest dann den ROI neu ein).</param>
+    public CaptureSelectionMenu(StreamerSettings settings, GdiDesktopCapture capture, ToolStripMenuItem menu, Action? onChanged = null)
     {
         _settings = settings;
         _capture = capture;
         _menu = menu;
+        _onChanged = onChanged;
     }
 
     /// <summary>Wendet die gespeicherte Auswahl (Bildschirm oder Bereich) auf die Aufnahme an.</summary>
     public void Apply()
+    {
+        // Automatische Streams: Die Pipeline schneidet den ROI selbst aus der Aufnahme des ROI-Bildschirms aus,
+        // die Tray-Aufnahme wird nicht benutzt. Nur die Pipeline benachrichtigen.
+        if (_settings.AutoStreams)
+        {
+            _onChanged?.Invoke();
+            return;
+        }
+
+        ApplyToCapture();
+        _onChanged?.Invoke();
+    }
+
+    private void ApplyToCapture()
     {
         var region = _settings.Region;
 
@@ -51,6 +68,14 @@ internal sealed class CaptureSelectionMenu
     public void Rebuild()
     {
         _menu.DropDownItems.Clear();
+
+        if (_settings.AutoStreams)
+        {
+            RebuildRoiOnly();
+            return;
+        }
+
+        _menu.Text = "Bildschirm / Bereich";
 
         var screens = Screen.AllScreens;
 
@@ -99,6 +124,36 @@ internal sealed class CaptureSelectionMenu
             regionItem.Click += (_, _) => SelectRegion();
             _menu.DropDownItems.Add(regionItem);
         }
+
+        var defineItem = new ToolStripMenuItem(region == null ? "Bereich festlegen …" : "Neuen Bereich festlegen …");
+        defineItem.Click += async (_, _) => await DefineRegionAsync();
+        _menu.DropDownItems.Add(defineItem);
+
+        if (region != null)
+        {
+            var removeItem = new ToolStripMenuItem("Gespeicherten Bereich entfernen");
+            removeItem.Click += (_, _) => RemoveRegion();
+            _menu.DropDownItems.Add(removeItem);
+        }
+    }
+
+    /// <summary>Automatische Streams: Jeder Bildschirm hat seinen eigenen Stream, gewählt wird nur noch der ROI.</summary>
+    private void RebuildRoiOnly()
+    {
+        _menu.Text = "ROI-Bereich (/roi)";
+
+        var region = _settings.Region;
+
+        var info = new ToolStripMenuItem(
+            region == null
+                ? "Kein Bereich gespeichert – /roi zeigt den ersten Bildschirm"
+                : $"/roi: {region.Width}×{region.Height} ab ({region.X},{region.Y}) auf {ShortName(region.DisplayDeviceName)}")
+        {
+            Enabled = false
+        };
+        _menu.DropDownItems.Add(info);
+
+        _menu.DropDownItems.Add(new ToolStripSeparator());
 
         var defineItem = new ToolStripMenuItem(region == null ? "Bereich festlegen …" : "Neuen Bereich festlegen …");
         defineItem.Click += async (_, _) => await DefineRegionAsync();
