@@ -1,0 +1,21 @@
+# Build-Ausgaben
+bin/
+obj/
+publish/
+*.user
+.vs/
+.vscode/
+*.suo
+
+# FFmpeg-DLLs (werden beim Build in die exe eingebettet, gehören nicht ins Repo)
+src/VMScreenStreamer/ffmpeg/
+
+# Laufzeitdateien (liegen neben der exe)
+settings.json
+settings.json.defekt
+Logs/
+Streams/
+
+# Deploy-Helfer und lokale Notizen
+deploy/
+*.zip
